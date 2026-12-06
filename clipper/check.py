@@ -147,6 +147,12 @@ def check_clip(cfg: dict, pdir: Path, clip: dict, src_words: list[dict] | None, 
 
     # --- подпись
     title = str(clip.get("title") or "")
+    # надпись text: стоит по центру кадра и закрывает игру (отзыв cs-magixx-strogo: «хедшот по Строго»
+    # закрыл сам хедшот). Подписывать то, что зритель и так видит, не нужно.
+    for i, g in enumerate(segs):
+        if g.get("text"):
+            warn.append(f"сегмент {i + 1}: надпись «{g['text']}» по центру кадра закрывает игру — если под ней "
+                        "действие (фраг, смерть, раунд) или это видно и без неё, убери надпись")
     if not title:
         info.append("нет подписи (title)")
     else:
