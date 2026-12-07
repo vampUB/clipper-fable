@@ -83,6 +83,21 @@ def check_clip(cfg: dict, pdir: Path, clip: dict, src_words: list[dict] | None, 
         warn.append(f"длина {total:.1f} с — длиннее {lim['max_len']} с: держит ли внимание всю длину? "
                     f"лучшая зона — 30–40 с")
 
+    # --- надписи text: на сегментах (отзыв cursed-ramzes-rank1 03): крупный текст по центру закрывает игру,
+    # зритель читает его вместо того, чтобы смотреть, и дублирует то, что и так слышно в голосе / субтитрах
+    for i, g in enumerate(segs):
+        lbl = str(g.get("text") or "").strip()
+        if not lbl:
+            continue
+        nw = len(lbl.split())
+        if nw > lim.get("label_words", 4) or "\n" in lbl:
+            warn.append(f"сегмент {i + 1}: надпись text: из {nw} слов по центру кадра («{lbl.splitlines()[0][:40]}…») — "
+                        f"минус, а не плюс: закрывает игру и дублирует речь. Донат / TTS / голос — обычными "
+                        f"субтитрами (+ who:), сообщение в чате — врезкой inset; text: — 1–4 слова, и только "
+                        f"когда без него непонятно")
+        elif text_by_seg[i]:
+            info.append(f"сегмент {i + 1}: надпись «{lbl}» поверх речи — не дублирует ли она субтитры?")
+
     # --- история одной фразой
     story = str(clip.get("story") or "")
     if not story:
