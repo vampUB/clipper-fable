@@ -83,6 +83,24 @@ def check_clip(cfg: dict, pdir: Path, clip: dict, src_words: list[dict] | None, 
         warn.append(f"длина {total:.1f} с — длиннее {lim['max_len']} с: держит ли внимание всю длину? "
                     f"лучшая зона — 30–40 с")
 
+    # --- надписи text: на сегментах (отзывы cs-magixx-strogo и cursed-ramzes-rank1 03): крупный текст по
+    # центру закрывает игру («хедшот по Строго» закрыл сам хедшот), зритель читает его вместо того, чтобы
+    # смотреть, и он дублирует то, что и так слышно в голосе / субтитрах
+    for i, g in enumerate(segs):
+        lbl = str(g.get("text") or "").strip()
+        if not lbl:
+            continue
+        nw = len(lbl.split())
+        if nw > lim.get("label_words", 4) or "\n" in lbl:
+            warn.append(f"сегмент {i + 1}: надпись text: из {nw} слов по центру кадра («{lbl.splitlines()[0][:40]}…») — "
+                        f"минус, а не плюс: закрывает игру и дублирует речь. Донат / TTS / голос — обычными "
+                        f"субтитрами (+ who:), сообщение в чате — врезкой inset; text: — 1–4 слова, и только "
+                        f"когда без него непонятно")
+        else:
+            warn.append(f"сегмент {i + 1}: надпись «{lbl}» по центру кадра — если под ней игровое действие "
+                        f"(фраг, смерть, раунд) или это видно / слышно и без неё, убери"
+                        + (" (поверх речи — не дублирует ли субтитры?)" if text_by_seg[i] else ""))
+
     # --- история одной фразой
     story = str(clip.get("story") or "")
     if not story:
@@ -147,12 +165,6 @@ def check_clip(cfg: dict, pdir: Path, clip: dict, src_words: list[dict] | None, 
 
     # --- подпись
     title = str(clip.get("title") or "")
-    # надпись text: стоит по центру кадра и закрывает игру (отзыв cs-magixx-strogo: «хедшот по Строго»
-    # закрыл сам хедшот). Подписывать то, что зритель и так видит, не нужно.
-    for i, g in enumerate(segs):
-        if g.get("text"):
-            warn.append(f"сегмент {i + 1}: надпись «{g['text']}» по центру кадра закрывает игру — если под ней "
-                        "действие (фраг, смерть, раунд) или это видно и без неё, убери надпись")
     if not title:
         info.append("нет подписи (title)")
     else:
