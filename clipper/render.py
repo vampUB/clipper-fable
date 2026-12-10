@@ -108,7 +108,9 @@ def layout_filter(name: str, lcfg: dict, sw: int, sh: int, W: int, H: int,
 def _insets(clip: dict, d: dict) -> list[dict]:
     """Врезки «картинка в картинке» сегмента: inset — словарь или список словарей
     {rect: [x, y, w, h] в долях исходного кадра, width: px, at: [cx, cy] px центра в кадре 9:16,
-     from / to: секунды от начала сегмента (по умолчанию весь сегмент), border: px}.
+     from / to: секунды от начала сегмента (по умолчанию весь сегмент), border: px,
+     still: время исходника — врезка из одного стоп-кадра (цифра мелькнула на полсекунды:
+     табло по Tab, всплывшая панель, а говорят о ней дольше)}.
     Без inset на сегменте берётся inset клипа (на все сегменты); inset: null на сегменте — без врезки."""
     raw = d["inset"] if "inset" in d else clip.get("inset")
     if not raw:
@@ -120,14 +122,26 @@ def _insets(clip: dict, d: dict) -> list[dict]:
             die(f"клип {clip.get('id')}: inset.rect — [x, y, w, h] в долях кадра")
         out.append({"rect": [float(v) for v in rect], "width": int(r.get("width", 540)),
                     "at": r.get("at", [540, 250]), "from": r.get("from"), "to": r.get("to"),
-                    "border": int(r.get("border", 4))})
+                    "border": int(r.get("border", 4)),
+                    "still": parse_time(r["still"]) if r.get("still") is not None else None})
     return out
 
 
 def inset_filter(insets: list[dict], sw: int, sh: int, W: int, H: int, src: str, base: str, dst: str,
-                 tag: str) -> str:
-    """Кладёт поверх base увеличенные куски src (крипы, KDA, золото, индикатор войса)."""
-    parts = [f"{src}split={len(insets)}" + "".join(f"[ins{tag}_{k}]" for k in range(len(insets)))]
+                 tag: str, stills: dict | None = None) -> str:
+    """Кладёт поверх base увеличенные куски src (крипы, KDA, золото, индикатор войса).
+    stills — {номер врезки: метка потока со стоп-кадром} для врезок со still."""
+    stills = stills or {}
+    live = [k for k in range(len(insets)) if k not in stills]
+    parts = []
+    if len(live) == 1:
+        parts.append(f"{src}null[ins{tag}_{live[0]}]")
+    elif live:
+        parts.append(f"{src}split={len(live)}" + "".join(f"[ins{tag}_{k}]" for k in live))
+    else:
+        parts.append(f"{src}nullsink")
+    for k, lab in stills.items():
+        parts.append(f"{lab}null[ins{tag}_{k}]")
     cur = base
     for k, ins in enumerate(insets):
         x, y, w, h = ins["rect"]
@@ -375,9 +389,21 @@ def render_clip(cfg: dict, pdir: Path, clip: dict, out_dir: Path, preview_png: b
         if g["cam"]:
             g_lcfg = dict(g_lcfg, cam=g["cam"])
         if g["insets"]:  # врезки берут кадр до раскладки — края, обрезанные blur/stream, тоже видны
+            stills = {}
+            for k, ins in enumerate(g["insets"]):
+                if ins.get("still") is None:
+                    continue
+                # один кадр исходника, повторённый на всю длину сегмента
+                inputs += ["-ss", f"{ins['still']:.3f}", "-t", "0.5", "-i", src.resolve()]
+                lab = f"[st{i}_{k}]"
+                parts.append(f"[{n_in}:v]trim=end_frame=1,loop=loop=-1:size=1:start=0,"
+                             f"setpts=N/({o['fps']}*TB),trim=duration={g['out']:.5f},setsar=1{lab}")
+                stills[k] = lab
+                n_in += 1
             parts.append(f"[v{i}]split=2[vl{i}][vi{i}]")
             parts.append(layout_filter(g_layout, g_lcfg, sw, sh, W, H, f"[vl{i}]", f"[lb{i}]", f"_{i}"))
-            parts.append(inset_filter(g["insets"], sw, sh, W, H, f"[vi{i}]", f"[lb{i}]", f"[l{i}]", f"_{i}"))
+            parts.append(inset_filter(g["insets"], sw, sh, W, H, f"[vi{i}]", f"[lb{i}]", f"[l{i}]", f"_{i}",
+                                      stills))
         else:
             parts.append(layout_filter(g_layout, g_lcfg, sw, sh, W, H, f"[v{i}]", f"[l{i}]", f"_{i}"))
         concat_in.append(f"[l{i}]")
