@@ -151,6 +151,54 @@ def inset_filter(insets: list[dict], sw: int, sh: int, W: int, H: int, src: str,
     return ";".join(parts)
 
 
+def _hides(cfg: dict, clip: dict, d: dict) -> list[dict]:
+    """Что замазать в исходном кадре: реклама (BetBoom, кейс-сайты), промокоды, баннеры спонсоров.
+    hide — список; элемент — [x, y, w, h] в долях кадра (всегда) или
+    {rect: [x, y, w, h], from: время, to: время} — время в исходнике, когда баннер на экране.
+    Берётся всё сразу: defaults плана + клип + сегмент (реклама есть — она замазана везде)."""
+    out = []
+    for raw in (cfg.get("hide"), clip.get("hide"), d.get("hide")):
+        for r in raw or []:
+            if isinstance(r, dict):
+                rect, a, b = r.get("rect"), r.get("from"), r.get("to")
+            else:
+                rect, a, b = r, None, None
+            if not (isinstance(rect, list) and len(rect) == 4):
+                die(f"клип {clip.get('id')}: hide — [x, y, w, h] в долях кадра или {{rect, from, to}}")
+            out.append({"rect": [float(v) for v in rect],
+                        "from": parse_time(a) if a is not None else None,
+                        "to": parse_time(b) if b is not None else None})
+    return out
+
+
+def hide_filter(hides: list[dict], sw: int, sh: int, vs: float, dur: float, src: str, dst: str,
+                tag: str) -> str | None:
+    """Сильный блюр прямоугольников исходного кадра. vs — время исходника в начале входа,
+    dur — сколько секунд исходника идёт в сегмент. Баннеры вне сегмента пропускаются."""
+    act = []
+    for h in hides:
+        a = -1e9 if h["from"] is None else h["from"] - vs
+        b = 1e9 if h["to"] is None else h["to"] - vs
+        if b <= 0 or a >= dur + 0.2:
+            continue
+        act.append((h["rect"], a, b))
+    if not act:
+        return None
+    parts = [f"{src}split={len(act) + 1}[hb{tag}]" + "".join(f"[hr{tag}_{k}]" for k in range(len(act)))]
+    cur = f"[hb{tag}]"
+    for k, (rect, a, b) in enumerate(act):
+        x, y, w, h = rect
+        cw, ch = max(4, _even(w * sw)), max(4, _even(h * sh))
+        cx, cy = min(max(0, int(x * sw)), sw - cw), min(max(0, int(y * sh)), sh - ch)
+        r = max(1, min(cw, ch) // 2 - 1)
+        en = "" if a <= 0 and b >= 1e8 else f":enable='between(t,{max(0.0, a):.3f},{b:.3f})'"
+        nxt = dst if k == len(act) - 1 else f"[hc{tag}_{k}]"
+        parts.append(f"[hr{tag}_{k}]crop={cw}:{ch}:{cx}:{cy},boxblur={min(r, 40)}:4,setsar=1[hx{tag}_{k}]")
+        parts.append(f"{cur}[hx{tag}_{k}]overlay={cx}:{cy}{en}{nxt}")
+        cur = nxt
+    return ";".join(parts)
+
+
 def clip_segments(clip: dict) -> list[dict]:
     """Сегменты клипа. Элемент — [начало, конец] или словарь
     {start, end, speed, zoom, focus: [x, y], subs, text, layout, cam, layouts, inset, video_at}.
@@ -183,6 +231,7 @@ def clip_segments(clip: dict) -> list[dict]:
             "cam": d.get("cam"),
             "layouts": d.get("layouts") if isinstance(d.get("layouts"), dict) else None,
             "insets": _insets(clip, d),
+            "hide_raw": d,
             "video_at": parse_time(d["video_at"]) if d.get("video_at") is not None else None,
             "out": (b - a) / speed,
         })
@@ -359,6 +408,11 @@ def render_clip(cfg: dict, pdir: Path, clip: dict, out_dir: Path, preview_png: b
             inputs += ["-ss", f"{g['video_at']:.3f}", *seg_in]
             n_in += 1
         vf = f"[{vi}:v]"
+        hf = hide_filter(_hides(ccfg, clip, g["hide_raw"]), sw, sh,
+                         g["video_at"] if g["video_at"] is not None else a, b - a, vf, f"[hd{i}]", f"_{i}")
+        if hf:
+            parts.append(hf)
+            vf = f"[hd{i}]"
         if z > 1.0:  # резкий зум на сегмент (jump-zoom), focus — центр в долях кадра
             fx, fy = g["focus"]
             cw, ch = _even(sw / z), _even(sh / z)
